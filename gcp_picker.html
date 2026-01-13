@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>GCP Picker - 古地图控制点拾取工具</title>
+  <style>
+    body { font-family: sans-serif; margin: 20px; background: #f5f5f5; }
+    h2 { color: #333; }
+    #container { position: relative; display: inline-block; }
+    #image { max-width: 100%; cursor: crosshair; border: 2px solid #ddd; }
+    #coords { position: fixed; top: 10px; right: 10px; background: #333; color: #fff; padding: 15px; border-radius: 8px; z-index: 100; }
+    #points { margin-top: 20px; }
+    .point { margin: 5px 0; font-family: monospace; background: #fff; padding: 5px 10px; border-radius: 4px; }
+    #command { background: #1a1a2e; color: #0f0; padding: 15px; margin-top: 20px; white-space: pre-wrap; font-family: monospace; font-size: 12px; border-radius: 8px; overflow-x: auto; }
+    .tip { background: #e7f3ff; padding: 10px; border-radius: 4px; margin: 10px 0; border-left: 4px solid #2196F3; }
+    .btn { background: #4CAF50; color: white; border: none; padding: 8px 16px; cursor: pointer; border-radius: 4px; margin: 5px; }
+    .btn:hover { background: #45a049; }
+    .btn-danger { background: #f44336; }
+    .btn-danger:hover { background: #da190b; }
+  </style>
+</head>
+<body>
+  <h2>GCP Picker - 古地图控制点拾取工具</h2>
+
+  <div class="tip">
+    <strong>使用步骤：</strong><br>
+    1. 修改下方 img src 为你的地图图片路径<br>
+    2. 点击图片上的经纬度网格交点<br>
+    3. 在弹出框中输入该点的经度和纬度<br>
+    4. 重复 6-8 次以获得足够的控制点<br>
+    5. 复制生成的 GDAL 命令到终端执行
+  </div>
+
+  <div>
+    <button class="btn" onclick="clearPoints()">清空控制点</button>
+    <button class="btn" onclick="copyCommand()">复制命令</button>
+  </div>
+
+  <div id="coords">
+    鼠标位置: <span id="pos">-</span>
+  </div>
+
+  <div id="container">
+    <!-- 修改此处的 src 为你的地图图片路径 -->
+    <img id="image" src="examples/tang_669.jpg" onclick="addPoint(event)">
+  </div>
+
+  <div id="points">
+    <h3>已添加的控制点:</h3>
+    <div id="pointList"></div>
+  </div>
+
+  <div id="command"></div>
+
+  <script>
+    const points = [];
+    const img = document.getElementById('image');
+
+    // 从图片路径提取文件名（不含扩展名）
+    function getBaseName() {
+      const src = img.src;
+      const fileName = src.split('/').pop();
+      return fileName.replace(/\.[^/.]+$/, '');
+    }
+
+    img.onmousemove = (e) => {
+      const rect = img.getBoundingClientRect();
+      const scaleX = img.naturalWidth / rect.width;
+      const scaleY = img.naturalHeight / rect.height;
+      const x = Math.round((e.clientX - rect.left) * scaleX);
+      const y = Math.round((e.clientY - rect.top) * scaleY);
+      document.getElementById('pos').textContent = `X: ${x}, Y: ${y}`;
+    };
+
+    function addPoint(e) {
+      const rect = img.getBoundingClientRect();
+      const scaleX = img.naturalWidth / rect.width;
+      const scaleY = img.naturalHeight / rect.height;
+      const x = Math.round((e.clientX - rect.left) * scaleX);
+      const y = Math.round((e.clientY - rect.top) * scaleY);
+
+      const lon = prompt(`像素 (${x}, ${y}) 的经度 (如 110):`);
+      if (!lon) return;
+      const lat = prompt(`像素 (${x}, ${y}) 的纬度 (如 40):`);
+      if (!lat) return;
+
+      points.push({ x, y, lon: parseFloat(lon), lat: parseFloat(lat) });
+      updateDisplay();
+    }
+
+    function clearPoints() {
+      points.length = 0;
+      updateDisplay();
+    }
+
+    function copyCommand() {
+      const cmd = document.getElementById('command').textContent;
+      navigator.clipboard.writeText(cmd).then(() => {
+        alert('命令已复制到剪贴板！');
+      });
+    }
+
+    function updateDisplay() {
+      const list = document.getElementById('pointList');
+      list.innerHTML = points.map((p, i) =>
+        `<div class="point">${i+1}. 像素(${p.x}, ${p.y}) → 经纬度(${p.lon}°E, ${p.lat}°N)</div>`
+      ).join('');
+
+      const baseName = getBaseName();
+      const imgSrc = img.getAttribute('src');
+      const gcpArgs = points.map(p => `-gcp ${p.x} ${p.y} ${p.lon} ${p.lat}`).join(' \\\n  ');
+
+      document.getElementById('command').textContent = points.length === 0 ?
+        '# 请先添加控制点...' :
+`# ===== GDAL 地理配准命令 =====
+# 复制以下命令到终端执行
+
+# 步骤 1: 添加控制点到图片
+gdal_translate -of GTiff \\
+  ${gcpArgs} \\
+  ${imgSrc} ${baseName}_gcp.tif
+
+# 步骤 2: 通过控制点进行坐标变换 (WGS84)
+gdalwarp -t_srs EPSG:4326 -r bilinear -dstalpha ${baseName}_gcp.tif ${baseName}_wgs84.tif
+
+# 步骤 3: (可选) 导出为 PNG 并缩小 50%
+gdal_translate -of PNG -outsize 50% 50% ${baseName}_wgs84.tif ${baseName}_wgs84.png
+
+# 步骤 4: 验证地理范围
+gdalinfo ${baseName}_wgs84.tif | grep -E "Upper|Lower"`;
+    }
+
+    // 初始化显示
+    updateDisplay();
+  </script>
+</body>
+</html>
